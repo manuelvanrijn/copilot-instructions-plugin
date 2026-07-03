@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Fixed
+- Claude Code: instruction files with an explicit empty `applyTo:` are now skipped instead of treated as always-active, matching the OpenCode plugin.
+- Claude Code: context paths are now normalized to workspace-relative before glob matching, so `./`-prefixed paths activate rules, absolute paths are no longer stored twice, and paths escaping the project are rejected.
+- Claude Code: path extraction no longer treats the leading path-like segment of an email address as a context path, matching the OpenCode plugin.
+- `/list-copilot-instructions` now reads session state from the same directory the hooks write to when `CLAUDE_PLUGIN_DATA` is set, instead of always reporting "No active session".
+- `npm pack` from a local checkout no longer includes `hooks/state/*.json` session files, and the tarball now ships `skills/`.
+- OpenCode: dotfiles in `.github/instructions/` and an empty `.github/copilot-instructions.md` are now skipped, matching the Claude Code variant.
+
+### Changed
+- Claude Code: resumed sessions now always re-inject active rules directly; the parent-process-id heuristic was removed because hook processes are spawned fresh per event, so it could never detect a same-host resume.
+- Claude Code: the four per-event hook wrapper scripts were consolidated into a single `hooks/scripts/hook.sh`.
+
+### Removed
+- Factory Droid support: the `.factory-plugin/` manifests are gone; the plugin targets OpenCode and Claude Code only for now. Also factory droid should be compatible with claude plugins.
 
 ## v0.2.1 — 2026-06-24
 

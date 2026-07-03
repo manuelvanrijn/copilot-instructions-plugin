@@ -62,14 +62,21 @@ function parseApplyTo(raw) {
   const fm = raw.match(FRONTMATTER_RE)?.[1]
   if (!fm) return []
 
-  const match = fm.match(/^\s*applyTo\s*:\s*(.+)\s*$/m)
+  const match = fm.match(/^\s*applyTo\s*:\s*(.*)\s*$/m)
   if (!match) return []
 
   const value = match[1].trim().replace(/^["']|["']$/g, "")
+  if (!value || value === "[]") return []
+
   return value
     .split(",")
     .map((s) => s.trim().replace(/^["']|["']$/g, ""))
     .filter(Boolean)
+}
+
+function hasApplyTo(raw) {
+  const fm = raw.match(FRONTMATTER_RE)?.[1]
+  return Boolean(fm && /^\s*applyTo\s*:/m.test(fm))
 }
 
 function extractPathsFromText(text) {
@@ -78,8 +85,10 @@ function extractPathsFromText(text) {
   let match
   PATH_REGEX.lastIndex = 0
   while ((match = PATH_REGEX.exec(text)) !== null) {
+    const pathStart = match.index + match[0].indexOf(match[1])
+    const pathEnd = pathStart + match[1].length
     const p = match[1].replace(/[.,;:!?]$/, "")
-    if (p.includes("://") || p.includes("@")) continue
+    if (p.includes("://") || p.includes("@") || text[pathEnd] === "@") continue
     found.push(p)
   }
   return found
@@ -92,7 +101,7 @@ function loadRules(projectDir) {
   try {
     const raw = fs.readFileSync(copilotPath, "utf8")
     const content = raw.replace(FRONTMATTER_RE, "").trim()
-    if (content) rules.push({ globs: null, content, path: "copilot-instructions.md", fullPath: copilotPath })
+    if (content) rules.push({ globs: null, content, path: "copilot-instructions.md" })
   } catch {
     // file doesn't exist, skip
   }
@@ -108,12 +117,13 @@ function loadRules(projectDir) {
   for (const file of files) {
     if (!file.endsWith(".md") || file.startsWith(".")) continue
 
-    const filePath = path.join(instructionsDir, file)
-    const raw = fs.readFileSync(filePath, "utf8")
-    const globs = parseApplyTo(raw)
-    const content = raw.replace(FRONTMATTER_RE, "").trim()
+    const raw = fs.readFileSync(path.join(instructionsDir, file), "utf8")
+    // Explicit `applyTo:` with no usable globs means "never apply", not "always apply".
+    const globs = hasApplyTo(raw) ? parseApplyTo(raw) : null
+    if (globs && globs.length === 0) continue
 
-    rules.push({ globs: globs.length === 0 ? null : globs, content, path: file, fullPath: filePath })
+    const content = raw.replace(FRONTMATTER_RE, "").trim()
+    rules.push({ globs, content, path: file })
   }
   return rules
 }
@@ -131,11 +141,9 @@ function readState(stateDir, sessionId) {
   }
 }
 
-function writeState(stateDir, sessionId, state, inputFile) {
-  const dir = stateDir
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
+function writeState(stateDir, sessionId, state) {
+  if (!fs.existsSync(stateDir)) fs.mkdirSync(stateDir, { recursive: true })
   state.lastUpdatedAt = new Date().toISOString()
-  if (inputFile && !state.stateDir) state.stateDir = stateDir
   fs.writeFileSync(
     getStatePath(stateDir, sessionId),
     JSON.stringify(state, null, 2),
@@ -147,42 +155,30 @@ function initState(sessionId, projectDir) {
   return {
     sessionId,
     projectDir,
-    hostProcessId: null,
     contextPaths: [],
     activeRulePaths: [],
     injectedRulePaths: [],
-    rulesChecksum: "",
   }
 }
 
-function currentHostProcessId() {
-  return process.env.COPILOT_INSTRUCTIONS_HOST_PROCESS_ID || String(process.ppid)
-}
+// Resolve to a workspace-relative POSIX path; null when outside the workspace.
+function normalizeContextPath(projectDir, filePath) {
+  const normalized = filePath.trim().replace(/\\/g, "/")
+  if (!normalized) return null
 
-function resetInjectionAfterHostRestart(state) {
-  const hostProcessId = currentHostProcessId()
-  if (state.hostProcessId && state.hostProcessId !== hostProcessId) {
-    state.injectedRulePaths = []
-  }
-  state.hostProcessId = hostProcessId
+  const absolute = path.isAbsolute(normalized) ? normalized : path.join(projectDir, normalized)
+  const rel = path.relative(projectDir, absolute).replace(/\\/g, "/")
+
+  if (!rel || rel === "." || rel === ".." || rel.startsWith("../") || path.isAbsolute(rel)) return null
+  return rel
 }
 
 function addPath(state, p, projectDir) {
   if (!p || typeof p !== "string") return
 
-  const normalized = path.isAbsolute(p)
-    ? (() => {
-        const rel = path.relative(projectDir, p)
-        return rel.startsWith("..") || rel === "" ? null : rel
-      })()
-    : p
-
-  if (normalized && !state.contextPaths.includes(normalized)) {
-    state.contextPaths.push(normalized)
-  }
-
-  if (normalized && p !== normalized && !state.contextPaths.includes(p)) {
-    state.contextPaths.push(p)
+  const rel = normalizeContextPath(projectDir, p)
+  if (rel && !state.contextPaths.includes(rel)) {
+    state.contextPaths.push(rel)
   }
 }
 
@@ -249,15 +245,16 @@ function cmdSessionStart(opts) {
   const sessionId = input.session_id || "default"
   const rules = loadRules(projectDir)
 
-  // On resume/compact: restore accumulated paths + injected set. On startup/clear: fresh state.
+  // On resume/compact: restore accumulated paths and re-send all active rules,
+  // because hook-injected context is process-local even when the session id is
+  // reused. On startup/clear: fresh state.
   const state = resume
     ? (readState(stateDir, sessionId) || initState(sessionId, projectDir))
     : initState(sessionId, projectDir)
-  resetInjectionAfterHostRestart(state)
+  state.injectedRulePaths = []
 
   const additionalContext = injectNewRules(rules, state)
-  state.rulesChecksum = String(rules.length)
-  writeState(stateDir, sessionId, state, inputFile)
+  writeState(stateDir, sessionId, state)
 
   ok("SessionStart", additionalContext)
 }
@@ -277,7 +274,7 @@ function cmdUserPrompt(opts) {
   }
 
   const additionalContext = injectNewRules(rules, state)
-  writeState(stateDir, sessionId, state, inputFile)
+  writeState(stateDir, sessionId, state)
 
   ok("UserPromptSubmit", additionalContext)
 }
@@ -304,7 +301,7 @@ function cmdPreTool(opts) {
   }
 
   const additionalContext = injectNewRules(rules, state)
-  writeState(stateDir, sessionId, state, inputFile)
+  writeState(stateDir, sessionId, state)
 
   ok("PreToolUse", additionalContext)
 }
@@ -322,7 +319,7 @@ function cmdPreCompact(opts) {
 
   // Reset injected set so all active rules are re-injected after compaction.
   state.injectedRulePaths = []
-  writeState(stateDir, sessionId, state, inputFile)
+  writeState(stateDir, sessionId, state)
 
   ok("PreCompact", null)
 }
@@ -359,11 +356,6 @@ function cmdStatus(opts) {
         sessions.push({ sessionId, state: s })
       } catch {}
     }
-
-    const currentSessionId = sessions
-      .filter((s) => s.state.lastUpdatedAt)
-      .sort((a, b) => String(b.state.lastUpdatedAt).localeCompare(String(a.state.lastUpdatedAt)))[0]
-      ?.sessionId
 
     const current = sessions
       .filter((s) => s.state.lastUpdatedAt)
@@ -451,7 +443,9 @@ if (require.main === module) {
 
 module.exports = {
   parseApplyTo,
+  hasApplyTo,
   extractPathsFromText,
+  normalizeContextPath,
   matchesGlob,
   loadRules,
   globToRegex,

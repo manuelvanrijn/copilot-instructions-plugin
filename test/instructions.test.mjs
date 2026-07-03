@@ -62,3 +62,15 @@ test("loadRules loads copilot instructions and sorted instruction files", async 
     "z-last.md",
   ])
 })
+
+test("loadRules skips dotfiles and an empty copilot-instructions.md", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "opencode-instructions-"))
+  await mkdir(join(directory, ".github", "instructions"), { recursive: true })
+  await writeFile(join(directory, ".github", "copilot-instructions.md"), "\n")
+  await writeFile(join(directory, ".github", "instructions", ".hidden.md"), "# Hidden")
+  await writeFile(join(directory, ".github", "instructions", "visible.md"), "# Visible")
+
+  const rules = await loadRules(directory)
+
+  assert.deepEqual(rules.map((rule) => rule.path), ["visible.md"])
+})

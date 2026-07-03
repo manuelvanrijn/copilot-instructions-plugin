@@ -7,6 +7,7 @@ import { tmpdir } from "node:os"
 const {
   parseApplyTo,
   extractPathsFromText,
+  normalizeContextPath,
   matchesGlob,
   loadRules,
   FRONTMATTER_RE,
@@ -102,6 +103,11 @@ applyTo: src/**/*.ts
 ---
 # Instructions`
   assert.deepEqual(parseApplyTo(raw), ["src/**/*.ts"])
+})
+
+test("parseApplyTo: returns empty for blank value and empty array", () => {
+  assert.deepEqual(parseApplyTo("---\napplyTo:\n---\n# Instructions"), [])
+  assert.deepEqual(parseApplyTo("---\napplyTo: []\n---\n# Instructions"), [])
 })
 
 // =============================================================================
@@ -209,6 +215,29 @@ test("extractPathsFromText: finds paths with dots in filename", () => {
   assert.ok(result.some((p) => p.includes("user.rb")))
 })
 
+test("extractPathsFromText: ignores path-like prefix of an email address", () => {
+  assert.deepEqual(extractPathsFromText("see a/b@example.com"), [])
+})
+
+// =============================================================================
+// normalizeContextPath
+// =============================================================================
+
+test("normalizeContextPath: strips ./ prefix and resolves relative paths", () => {
+  assert.equal(normalizeContextPath("/proj", "./src/index.ts"), "src/index.ts")
+  assert.equal(normalizeContextPath("/proj", "src/index.ts"), "src/index.ts")
+})
+
+test("normalizeContextPath: makes absolute in-project paths relative", () => {
+  assert.equal(normalizeContextPath("/proj", "/proj/src/index.ts"), "src/index.ts")
+})
+
+test("normalizeContextPath: rejects paths outside the project", () => {
+  assert.equal(normalizeContextPath("/proj", "/elsewhere/src/index.ts"), null)
+  assert.equal(normalizeContextPath("/proj", "../escape.ts"), null)
+  assert.equal(normalizeContextPath("/proj", "/proj"), null)
+})
+
 // =============================================================================
 // loadRules
 // =============================================================================
@@ -283,6 +312,19 @@ test("loadRules: skips non-md and dotfiles", () => {
     const rules = loadRules(dir)
     assert.equal(rules.length, 1)
     assert.equal(rules[0].path, "valid.instructions.md")
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("loadRules: skips files with an explicit empty applyTo", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ci-test-"))
+  try {
+    const instrDir = join(dir, ".github", "instructions")
+    mkdirSync(instrDir, { recursive: true })
+    writeFileSync(join(instrDir, "empty.instructions.md"), "---\napplyTo:\n---\n# Empty")
+
+    assert.deepEqual(loadRules(dir), [])
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

@@ -41,10 +41,9 @@
     "!src/**/*.test.ts",
     "!src/**/*.spec.ts",
     ".claude-plugin/",
-    ".factory-plugin/",
     "hooks/",
-    "hooks/!state/*.json",
-    "commands/",
+    "!hooks/state/*.json",
+    "skills/",
     "README.md",
     "LICENSE"
   ],

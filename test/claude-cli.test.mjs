@@ -7,22 +7,22 @@ import { tmpdir } from "node:os"
 
 const ENGINE = resolve("hooks/scripts/instructions.cjs")
 
-function run(cmd, projectDir, stateDir, input, env = {}) {
+function run(cmd, projectDir, stateDir, input) {
   const inputFile = join(stateDir, "input.json")
   writeFileSync(inputFile, JSON.stringify(input))
   const result = execSync(
     `node "${ENGINE}" ${cmd} --project-dir "${projectDir}" --state-dir "${stateDir}" --input-file "${inputFile}"`,
-    { encoding: "utf8", timeout: 5000, env: { ...process.env, ...env } }
+    { encoding: "utf8", timeout: 5000 }
   )
   return JSON.parse(result.trim())
 }
 
-function runSessionStart(projectDir, stateDir, input, flags = "", env = {}) {
+function runSessionStart(projectDir, stateDir, input, flags = "") {
   const inputFile = join(stateDir, "input.json")
   writeFileSync(inputFile, JSON.stringify(input))
   const result = execSync(
     `node "${ENGINE}" session-start --project-dir "${projectDir}" --state-dir "${stateDir}" --input-file "${inputFile}" ${flags}`,
-    { encoding: "utf8", timeout: 5000, env: { ...process.env, ...env } }
+    { encoding: "utf8", timeout: 5000 }
   )
   return JSON.parse(result.trim())
 }
@@ -235,44 +235,23 @@ test("session-start resume re-injects active rules after compaction", () => {
   }
 })
 
-test("session-start resume re-injects active rules after Claude host restarts", () => {
+test("session-start resume always re-injects active rules", () => {
   const { dir, stateDir, instrDir } = fixtureDir()
   try {
     writeFileSync(join(instrDir, "cond.md"),
       '---\napplyTo: "apps/backend/app/controllers/**"\n---\n# Controllers\nPrefix rule.'
     )
 
-    runSessionStart(
-      dir,
-      stateDir,
-      { session_id: "resume1" },
-      "",
-      { COPILOT_INSTRUCTIONS_HOST_PROCESS_ID: "old-host" }
-    )
+    runSessionStart(dir, stateDir, { session_id: "resume1" })
 
     run("user-prompt", dir, stateDir, {
       session_id: "resume1",
       prompt: "read apps/backend/app/controllers/v1/users_controller.rb",
-    }, { COPILOT_INSTRUCTIONS_HOST_PROCESS_ID: "old-host" })
+    })
 
-    const sameHost = runSessionStart(
-      dir,
-      stateDir,
-      { session_id: "resume1" },
-      "--resume",
-      { COPILOT_INSTRUCTIONS_HOST_PROCESS_ID: "old-host" }
-    )
-    assert.ok(!sameHost.hookSpecificOutput)
-
-    const newHost = runSessionStart(
-      dir,
-      stateDir,
-      { session_id: "resume1" },
-      "--resume",
-      { COPILOT_INSTRUCTIONS_HOST_PROCESS_ID: "new-host" }
-    )
-    assert.equal(newHost.hookSpecificOutput.hookEventName, "SessionStart")
-    assert.ok(context(newHost).includes("Prefix rule."))
+    const resumed = runSessionStart(dir, stateDir, { session_id: "resume1" }, "--resume")
+    assert.equal(resumed.hookSpecificOutput.hookEventName, "SessionStart")
+    assert.ok(context(resumed).includes("Prefix rule."))
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -301,6 +280,61 @@ test("state persists across hook invocations", () => {
     const state = JSON.parse(readFileSync(stateFile, "utf8"))
     assert.ok(state.contextPaths.includes("src/index.ts"))
     assert.ok(state.activeRulePaths.includes("cond.md"))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("user-prompt: ./-prefixed path is normalized before matching", () => {
+  const { dir, stateDir, instrDir } = fixtureDir()
+  try {
+    writeFileSync(join(instrDir, "cond.md"),
+      '---\napplyTo: "src/**"\n---\n# Cond\nCond.'
+    )
+
+    const out = run("user-prompt", dir, stateDir, {
+      session_id: "dotslash1",
+      prompt: "edit ./src/index.ts please",
+    })
+
+    assert.ok(context(out).includes("Cond."))
+
+    const state = JSON.parse(readFileSync(join(stateDir, "dotslash1.json"), "utf8"))
+    assert.deepEqual(state.contextPaths, ["src/index.ts"])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("pre-tool: absolute in-project path is stored workspace-relative", () => {
+  const { dir, stateDir, instrDir } = fixtureDir()
+  try {
+    writeFileSync(join(instrDir, "cond.md"),
+      '---\napplyTo: "src/**"\n---\n# Cond\nCond.'
+    )
+
+    const out = run("pre-tool", dir, stateDir, {
+      session_id: "abs1",
+      tool_name: "Read",
+      tool_input: { file_path: join(dir, "src/index.ts") },
+    })
+
+    assert.ok(context(out).includes("Cond."))
+
+    const state = JSON.parse(readFileSync(join(stateDir, "abs1.json"), "utf8"))
+    assert.deepEqual(state.contextPaths, ["src/index.ts"])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("explicit empty applyTo is never injected", () => {
+  const { dir, stateDir, instrDir } = fixtureDir()
+  try {
+    writeFileSync(join(instrDir, "empty.md"), "---\napplyTo:\n---\n# Empty\nDo not inject globally.")
+
+    const out = run("session-start", dir, stateDir, { session_id: "empty-applyto" })
+    assert.ok(!out.hookSpecificOutput)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

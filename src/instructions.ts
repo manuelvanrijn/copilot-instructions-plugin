@@ -60,8 +60,11 @@ export async function loadRules(directory: string, log: Logger = () => {}): Prom
   const copilotInstructionsPath = join(directory, ".github", "copilot-instructions.md")
   try {
     const raw = await readFile(copilotInstructionsPath, "utf8")
-    rules.push({ globs: null, content: stripFrontmatter(raw), path: "copilot-instructions.md" })
-    log("Loaded: copilot-instructions.md (always)")
+    const content = stripFrontmatter(raw)
+    if (content) {
+      rules.push({ globs: null, content, path: "copilot-instructions.md" })
+      log("Loaded: copilot-instructions.md (always)")
+    }
   } catch {
     // File does not exist, skip silently.
   }
@@ -77,7 +80,7 @@ export async function loadRules(directory: string, log: Logger = () => {}): Prom
   }
 
   for (const file of files) {
-    if (!file.endsWith(".md")) continue
+    if (!file.endsWith(".md") || file.startsWith(".")) continue
 
     const raw = await readFile(join(instructionsDir, file), "utf8")
     const rule = parseInstructionFile(raw, file)

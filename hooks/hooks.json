@@ -7,7 +7,7 @@
           {
             "type": "command",
             "command": "bash",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/scripts/session-start.sh", "--fresh"],
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/scripts/hook.sh", "session-start", "--fresh"],
             "timeout": 10
           }
         ]
@@ -18,7 +18,7 @@
           {
             "type": "command",
             "command": "bash",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/scripts/session-start.sh", "--resume"],
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/scripts/hook.sh", "session-start", "--resume"],
             "timeout": 10
           }
         ]
@@ -31,7 +31,7 @@
           {
             "type": "command",
             "command": "bash",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/scripts/user-prompt-submit.sh"],
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/scripts/hook.sh", "user-prompt"],
             "timeout": 10
           }
         ]
@@ -44,7 +44,7 @@
           {
             "type": "command",
             "command": "bash",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/scripts/pre-tool-use.sh"],
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/scripts/hook.sh", "pre-tool"],
             "timeout": 10
           }
         ]
@@ -57,7 +57,7 @@
           {
             "type": "command",
             "command": "bash",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/scripts/pre-compact.sh"],
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/scripts/hook.sh", "pre-compact"],
             "timeout": 10
           }
         ]
