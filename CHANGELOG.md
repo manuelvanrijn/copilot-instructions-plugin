@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+
+## v0.3.0 — 2026-07-03
+
 ### Fixed
 - Claude Code: instruction files with an explicit empty `applyTo:` are now skipped instead of treated as always-active, matching the OpenCode plugin.
 - Claude Code: context paths are now normalized to workspace-relative before glob matching, so `./`-prefixed paths activate rules, absolute paths are no longer stored twice, and paths escaping the project are rejected.
