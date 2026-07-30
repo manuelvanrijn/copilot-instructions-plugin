@@ -64,7 +64,7 @@
     "typescript": "^5.9.3"
   },
   "dependencies": {
-    "minimatch": "^9.0.5"
+    "minimatch": "^10.2.6"
   },
   "overrides": {
     "uuid": ">=14.0.0"
